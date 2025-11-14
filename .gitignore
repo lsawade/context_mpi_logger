@@ -1,0 +1,10 @@
+build/
+*.o
+*.a
+*.so
+*.dylib
+main
+.vscode/
+.idea/
+cmake-build-*/
+debug
