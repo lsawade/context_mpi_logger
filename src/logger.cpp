@@ -108,30 +108,6 @@ void Logger::unset_log_file() {
     base_filename_.clear();
 }
 
-void Logger::open_per_rank_log() {
-    check_context();
-
-    if (per_rank_logging_ || base_filename_.empty()) {
-        return;
-    }
-
-    if (log_file_.is_open()) {
-        log_file_.close();
-    }
-
-    std::ostringstream rank_str;
-    rank_str << std::setfill('0') << std::setw(5) << MPI::MPI::rank;
-    std::string per_rank_filename = base_filename_ + ".rank" + rank_str.str() + ".txt";
-
-    log_file_.open(per_rank_filename, std::ios::out | std::ios::trunc);
-
-    if (!log_file_.is_open()) {
-        throw std::runtime_error("Failed to open per-rank log file: " + per_rank_filename);
-    }
-
-    per_rank_logging_ = true;
-}
-
 void Logger::set_log_level(LogLevel level) {
     min_log_level_ = level;
 }

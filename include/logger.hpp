@@ -257,11 +257,6 @@ private:
      * @brief Finalize Logger (called by Context destructor)
      */
     static void finalize();
-
-    /**
-     * @brief Open per-rank log file (internal use)
-     */
-    static void open_per_rank_log();
     
     /**
      * @brief Internal logging implementation
