@@ -9,11 +9,13 @@ int main(int argc, char *argv[]) {
 
         // First test: output to terminal with colors
         specfem::Logger::set_log_level(specfem::LogLevel::TRACE);
+        specfem::Logger::info("ALLRANKS YEAAH", false);
         specfem::Logger::info("=== Testing terminal output (with colors) ===");
         specfem::Logger::trace("This is a trace message");
         specfem::Logger::debug("This is a debug message");
         specfem::Logger::info("This is an info message");
         specfem::Logger::warning("This is a warning message");
+        specfem::Logger::error("This is an error message");
         
         // Now switch to file output
         specfem::Logger::info("\n=== Switching to file output ===");
@@ -49,19 +51,12 @@ int main(int argc, char *argv[]) {
 
         specfem::MPI::MPI::sync();
     }
+   
+    // Context goes out of scope here, MPI and Logger are finalized
+    // specfem::Logger::info("This should not appear, as Logger is finalized"); // -> exits with code 1
 
-    try {
-        specfem::MPI::MPI::sync();
-    } catch (const std::runtime_error &e) {
-        std::cout << "✓ Caught expected error on MPI sync: " << e.what() << std::endl;
-    }
-
-    try {
-        specfem::Logger::log("This will fail - Context out of scope");
-    } catch (const std::runtime_error &e) {
-        std::cout << "\n✓ Caught expected error: " << e.what() << std::endl;
-    }
-    
+    // Context destructor has cleaned up MPI, so we cannot use MPI here
+    // specfem::MPI::MPI::sync(); // -> exits with code 1
     
     return 0;
 }

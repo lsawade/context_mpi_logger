@@ -4,6 +4,9 @@ project(context_mpi_logger LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# Options
+option(SPECFEM_ENABLE_PER_RANK_STDOUT "Enable all ranks to print to stdout (for debugging)" OFF)
+
 # Find MPI
 find_package(MPI REQUIRED)
 
@@ -19,6 +22,11 @@ target_include_directories(main PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${MPI_CXX_INCLUDE_DIRS}
 )
+
+# Add compile definitions
+if(SPECFEM_ENABLE_PER_RANK_STDOUT)
+    target_compile_definitions(main PRIVATE SPECFEM_ENABLE_PER_RANK_STDOUT)
+endif()
 
 target_link_libraries(main PRIVATE
     ${MPI_CXX_LIBRARIES}
