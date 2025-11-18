@@ -1,108 +1,97 @@
-# Logger and MPI 
+# MPI-Aware Logger
+
+A simple, flexible logging system for MPI applications with colored terminal output and file logging.
 
 ## Quick Start
 
+**Release mode** (only rank 0 prints):
 ```bash
 rm -rf release && cmake -S . -B release -DCMAKE_BUILD_TYPE=Release && cmake --build release -j && cd release && mpirun -n 4 ./main && cd ..
 ```
 
-same but debug mode
-
+**Debug mode** (all ranks print):
 ```bash
 rm -rf debug && cmake -S . -B debug -DCMAKE_BUILD_TYPE=Debug && cmake --build debug -j && cd debug && mpirun -n 4 ./main && cd ..
 ```
 
-Forcing output from all ranks to stdout (for debugging)
-
+**Override defaults** with `--log-per-rank`:
 ```bash
-rm -rf release &&  cmake -S . -B release -DCMAKE_BUILD_TYPE=Release -DSPECFEM_ENABLE_PER_RANK_STDOUT=ON && cmake --build release -j && cd release && mpirun -n 4 ./main  && cd ..
+# Release mode with all ranks (for debugging)
+mpirun -n 4 ./main --log-per-rank=true
+
+# Debug mode with only rank 0 (cleaner output)
+mpirun -n 4 ./main --log-per-rank=false
 ```
 
+## Key Features
+
+- **6 log levels**: TRACE, DEBUG, INFO (default), WARNING, ERROR, CRITICAL
+- **Colored terminal output**: Automatically disabled for file logging
+- **Per-rank or single-file logging**: Controlled by build type and runtime options
+- **Build-type defaults**:
+  - **Debug**: All ranks print, per-rank files, auto-flush ON
+  - **Release**: Only rank 0 prints, single file, auto-flush OFF
+
+## Command-Line Options
+
 ```bash
-rm -rf debug && cmake -S . -B debug -DCMAKE_BUILD_TYPE=Debug -DSPECFEM_ENABLE_PER_RANK_STDOUT=ON && cmake --build debug -j && cd debug && mpirun -n 4 ./main  && cd ..
+--log-file=<filename>              # Set log file (overrides code)
+--log-per-rank=<true|false>        # Enable per-rank output (overrides build type)
+--log-auto-flush=<true|false>      # Enable auto-flush (Release only)
+--log-level=<LEVEL>                # Set minimum level
 ```
 
-## Behavior Reference Tables
+## Usage Example
 
-### Table 1: Output Destination Behavior
+```cpp
+#include "context.hpp"
+#include "logger.hpp"
+#include "logger_options.hpp"
 
-| Build Type | Log File Set? | `SPECFEM_ENABLE_PER_RANK_STDOUT` | `root_only` param | Output Destination |
-|------------|---------------|----------------------------------|-------------------|--------------------|
-| **Debug** | No | OFF (default) | `true` (default) | stdout (rank 0 only, with colors) |
-| **Debug** | No | OFF (default) | `false` | stdout (rank 0 only, with colors) |
-| **Debug** | No | ON | `true` (default) | stdout (rank 0 only, with colors) |
-| **Debug** | No | ON | `false` | stdout (all ranks, with colors) |
-| **Debug** | Yes | OFF (default) | `true` (default) | Per-rank files (all ranks, no colors) |
-| **Debug** | Yes | OFF (default) | `false` | Per-rank files (all ranks, no colors) |
-| **Debug** | Yes | ON | `true` (default) | Per-rank files (all ranks, no colors) |
-| **Debug** | Yes | ON | `false` | Per-rank files (all ranks, no colors) |
-| **Release** | No | OFF (default) | `true` (default) | stdout (rank 0 only, with colors) |
-| **Release** | No | OFF (default) | `false` | stdout (rank 0 only, with colors) |
-| **Release** | No | ON | `true` (default) | stdout (rank 0 only, with colors) |
-| **Release** | No | ON | `false` | stdout (all ranks, with colors) |
-| **Release** | Yes | OFF (default) | `true` (default) | Single file (rank 0 only, no colors) |
-| **Release** | Yes | OFF (default) | `false` | Single file (rank 0 only, no colors) |
-| **Release** | Yes | ON | `true` (default) | Per-rank files (all ranks, no colors) |
-| **Release** | Yes | ON | `false` | Per-rank files (all ranks, no colors) |
+int main(int argc, char* argv[]) {
+    specfem::Context context(argc, argv);
+    auto options = specfem::LoggerOptions::parse(argc, argv);
 
-**Notes:**
-- **For stdout output**: 
-  - By default (`SPECFEM_ENABLE_PER_RANK_STDOUT=OFF`): The `root_only` parameter is **ignored** - only rank 0 prints to stdout to prevent mangled output
-  - With `SPECFEM_ENABLE_PER_RANK_STDOUT=ON`: The `root_only` parameter is **respected** - you can control per-message whether only rank 0 or all ranks print
-- **For file output**: 
-  - In **Debug mode**: All ranks always write to their own per-rank files, regardless of `root_only` parameter
-  - In **Release mode with `SPECFEM_ENABLE_PER_RANK_STDOUT=OFF`**: Only rank 0 writes to single file, `root_only` is ignored
-  - In **Release mode with `SPECFEM_ENABLE_PER_RANK_STDOUT=ON`**: All ranks write to per-rank files, regardless of `root_only` parameter
-- `SPECFEM_ENABLE_PER_RANK_STDOUT=ON` enables the **option** for all ranks to print to stdout (when `root_only=false`), useful for debugging but output may be interleaved
+    // Apply CLI options FIRST (highest priority)
+    specfem::Logger::apply_options(options);
 
-### Table 2: File Creation Behavior
+    // Set defaults only if CLI didn't provide them
+    if (!options.log_file.has_value()) {
+        specfem::Logger::set_log_file("output");
+    }
 
-| Build Type | Log File Set? | `SPECFEM_ENABLE_PER_RANK_STDOUT` | File(s) Created |
-|------------|---------------|----------------------------------|-----------------|
-| **Debug** | Yes | OFF or ON | Per-rank files for all ranks (`output.rank00000.txt`, `output.rank00001.txt`, etc.) |
-| **Debug** | No | OFF or ON | No files created |
-| **Release** | Yes | OFF (default) | Single file (`output.txt`) - rank 0 only |
-| **Release** | Yes | ON | Per-rank files for all ranks (`output.rank00000.txt`, `output.rank00001.txt`, etc.) |
-| **Release** | No | OFF or ON | No files created |
+    // Logging
+    specfem::Logger::info("Hello from MPI!");
+    specfem::Logger::warning("This is a warning", false); // false = all ranks
+    specfem::Logger::error("Critical error!");
 
-### Table 3: Log Level Filtering
+    return 0;
+}
+```
 
-| Log Level Set | TRACE visible? | DEBUG visible? | INFO visible? | WARNING visible? | ERROR visible? | CRITICAL visible? |
-|---------------|----------------|----------------|---------------|------------------|----------------|-------------------|
-| TRACE | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| DEBUG | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| INFO (default) | ❌ | ❌ | ✅ | ✅ | ✅ | ✅ |
-| WARNING | ❌ | ❌ | ❌ | ✅ | ✅ | ✅ |
-| ERROR | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ |
-| CRITICAL | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ |
+## Output Format
 
-**Default:** `LogLevel::INFO` (can be changed with `Logger::set_log_level()`)
+- **Release (default)**: `[SF++][LEVEL]: message`
+- **Debug or --log-per-rank=true**: `[SF++][LEVEL][>RANK<]: message`
 
-### Table 4: Auto-Flush Behavior
+## Configuration Priority
 
-| Build Type | Auto-Flush Enabled? |
-|------------|---------------------|
-| **Debug** | Yes (always) |
-| **Release** | No (unless explicitly set with `set_log_file(..., false, true)`) |
+1. **Command-line options** (highest)
+2. **Programmatic calls** (`set_log_file()`, `set_log_level()`)
+3. **Build type defaults** (Debug vs Release)
 
-### Summary of Key Parameters
+**Important**:
+- `set_log_file()` can only be called once - subsequent calls emit a warning and are ignored
+- CLI options always override programmatic settings
+- Check `options.has_value()` before calling `set_*()` to avoid redundant calls
 
-1. **CMake Options:**
-   - `CMAKE_BUILD_TYPE`: `Debug` or `Release` - controls file strategy and auto-flush
-   - `SPECFEM_ENABLE_PER_RANK_STDOUT`: `ON` or `OFF` - allows all ranks to print to stdout
+## Behavior Summary
 
-2. **Runtime Functions:**
-   - `Logger::set_log_file(filename)` - Enable file logging
-   - `Logger::unset_log_file()` - Disable file logging, return to stdout
-   - `Logger::set_log_level(LogLevel)` - Set minimum log level filter
+| Build Type | Default Stdout | Default Files | Override With |
+|------------|---------------|---------------|---------------|
+| **Debug** | All ranks + rank numbers | Per-rank files | `--log-per-rank=false` |
+| **Release** | Rank 0 only, no numbers | Single file | `--log-per-rank=true` |
 
-3. **Logging Function Parameters:**
-   - `root_only` (default: `true`) - If `true`, only rank 0 logs to stdout. If `false`, all ranks log.
-   - Note: When logging to files in Debug mode, `root_only` is ignored (all ranks write to per-rank files)
-
-4. **Log Levels (in order):**
-   - `TRACE` → `DEBUG` → `INFO` → `WARNING` → `ERROR` → `CRITICAL`
-
-
-
-
+**File naming**:
+- Single file: `output.txt`
+- Per-rank files: `output.rank00000.txt`, `output.rank00001.txt`, etc.

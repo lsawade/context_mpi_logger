@@ -5,10 +5,13 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # Options
-option(SPECFEM_ENABLE_PER_RANK_STDOUT "Enable all ranks to print to stdout (for debugging)" OFF)
+option(SPECFEM_ENABLE_BOOST_FORCE_INSTALL "Force install Boost from source" OFF)
 
 # Find MPI
 find_package(MPI REQUIRED)
+
+# Include Boost configuration
+include(/Users/lsawade/SPECFEMPP/cmake/boost.cmake)
 
 # Add executable
 add_executable(main
@@ -16,6 +19,7 @@ add_executable(main
     src/context.cpp
     src/mpi_wrapper.cpp
     src/logger.cpp
+    src/logger_options.cpp
 )
 
 target_include_directories(main PRIVATE
@@ -23,13 +27,9 @@ target_include_directories(main PRIVATE
     ${MPI_CXX_INCLUDE_DIRS}
 )
 
-# Add compile definitions
-if(SPECFEM_ENABLE_PER_RANK_STDOUT)
-    target_compile_definitions(main PRIVATE SPECFEM_ENABLE_PER_RANK_STDOUT)
-endif()
-
 target_link_libraries(main PRIVATE
     ${MPI_CXX_LIBRARIES}
+    boost
 )
 
 if(MPI_CXX_COMPILE_FLAGS)

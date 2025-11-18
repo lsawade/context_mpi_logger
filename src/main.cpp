@@ -1,5 +1,6 @@
 #include "context.hpp"
 #include "logger.hpp"
+#include "logger_options.hpp"
 #include "mpi_wrapper.hpp"
 #include <iostream>
 
@@ -7,7 +8,22 @@ int main(int argc, char *argv[]) {
     {
         specfem::Context context(argc, argv);
 
+        // Parse command-line options for logger configuration
+        auto options = specfem::LoggerOptions::parse(argc, argv);
+
+        // Handle help request
+        if (options.help_requested()) {
+            if (specfem::MPI::MPI::rank == 0) {
+                std::cout << options.get_help_message() << std::endl;
+            }
+            return 0;
+        }
+
+        // Apply command-line options - these take priority over everything
+        specfem::Logger::apply_options(options);
+
         // First test: output to terminal with colors
+        // Note: set_log_level will be ignored if --log-level was provided
         specfem::Logger::set_log_level(specfem::LogLevel::TRACE);
         specfem::Logger::info("ALLRANKS YEAAH", false);
         specfem::Logger::info("=== Testing terminal output (with colors) ===");
@@ -16,10 +32,16 @@ int main(int argc, char *argv[]) {
         specfem::Logger::info("This is an info message");
         specfem::Logger::warning("This is a warning message");
         specfem::Logger::error("This is an error message");
-        
-        // Now switch to file output
-        specfem::Logger::info("\n=== Switching to file output ===");
-        specfem::Logger::set_log_file("output");
+
+        // Now switch to file output (if not already set via CLI)
+        // Note: set_log_file will use CLI values if --log-file, --log-per-rank,
+        // or --log-auto-flush were provided
+        if (!options.log_file.has_value()) {
+            specfem::Logger::info("\n=== Switching to file output ===");
+            specfem::Logger::set_log_file("output");
+        } else {
+            specfem::Logger::info("\n=== Using CLI-specified log file ===");
+        }
         
         specfem::Logger::info("This goes to file (no colors)");
         specfem::Logger::warning("Warning in file");
@@ -35,13 +57,12 @@ int main(int argc, char *argv[]) {
         if (specfem::MPI::MPI::rank == 2) {
             specfem::Logger::error("Test error from rank 2");
         }
-        
-        // Now unset the file and go back to terminal
-        specfem::Logger::unset_log_file();
-        specfem::Logger::info("\n=== Back to terminal output (with colors) ===");
-        specfem::Logger::trace("Trace to terminal");
-        specfem::Logger::warning("Warning to terminal");
-        specfem::Logger::critical("Critical to terminal");
+
+        // Test trying to set log file again (should emit warning)
+        specfem::Logger::set_log_file("another_output", true);
+
+        // File output continues until Context destructor
+        specfem::Logger::info("Final message to file");
 
         if (specfem::MPI::MPI::rank == 0) {
             std::cout << "\nDirect MPI access:" << std::endl;

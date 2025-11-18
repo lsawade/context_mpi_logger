@@ -1,26 +1,22 @@
 #include "logger.hpp"
+#include "logger_options.hpp"
 #include "context.hpp"
 #include <sstream>
 #include <algorithm>
 
+// ANSI color codes - bright versions for visibility on both light and dark backgrounds
+#define COLOR_RESET "\033[0m"
+#define COLOR_TRACE "\033[90m"      // Bright Black (Gray)
+#define COLOR_DEBUG "\033[96m"      // Bright Cyan
+#define COLOR_INFO "\033[0m"        // Default terminal color
+#define COLOR_WARNING "\033[93m"    // Bright Yellow
+#define COLOR_ERROR "\033[91m"      // Bright Red
+#define COLOR_CRITICAL "\033[95m"   // Bright Magenta
+
 namespace specfem {
 
 Context* Logger::context_ptr_ = nullptr;
-std::ofstream Logger::log_file_;
-std::string Logger::base_filename_;
-bool Logger::logging_enabled_ = false;
-bool Logger::per_rank_logging_ = false;
-bool Logger::auto_flush_ = false;
-LogLevel Logger::min_log_level_ = LogLevel::INFO;
-
-// ANSI color codes - bright versions for visibility on both light and dark backgrounds
-const char* Logger::COLOR_RESET = "\033[0m";
-const char* Logger::COLOR_TRACE = "\033[90m";      // Bright Black (Gray)
-const char* Logger::COLOR_DEBUG = "\033[96m";      // Bright Cyan
-const char* Logger::COLOR_INFO = "\033[0m";        // Default terminal color
-const char* Logger::COLOR_WARNING = "\033[93m";    // Bright Yellow
-const char* Logger::COLOR_ERROR = "\033[91m";      // Bright Red
-const char* Logger::COLOR_CRITICAL = "\033[95m";   // Bright Magenta
+Logger::LogConfig Logger::config_;
 
 void Logger::initialize(Context* context) {
     if (context_ptr_) {
@@ -31,11 +27,11 @@ void Logger::initialize(Context* context) {
 }
 
 void Logger::finalize() {
-    if (log_file_.is_open()) {
-        log_file_.close();
+    if (config_.log_file.is_open()) {
+        config_.log_file.close();
     }
-    logging_enabled_ = false;
-    per_rank_logging_ = false;
+    config_.logging_enabled = false;
+    config_.per_rank_logging = false;
     context_ptr_ = nullptr;
 }
 
@@ -43,73 +39,106 @@ void Logger::set_log_file(const std::string& filename, bool per_rank, bool auto_
     check_context();
 
     if (filename.empty()) {
-        if (log_file_.is_open()) {
-            log_file_.close();
+        std::cerr << "ERROR: Cannot set log file with empty filename" << std::endl;
+        std::exit(1);
+    }
+
+    if (config_.log_file.is_open()) {
+        std::string msg = "Log file already set";
+        if (config_.cli_log_file_set) {
+            msg += " via command line (--log-file)";
+        } else {
+            msg += " programmatically";
         }
-        logging_enabled_ = false;
+        msg += ". Ignoring this call to set_log_file().";
+        warning(msg);
         return;
     }
 
-    if (log_file_.is_open()) {
-        log_file_.close();
-    }
+    // Apply CLI overrides if they were set
+    std::string actual_filename = config_.cli_log_file_set ? config_.cli_log_file : filename;
+    bool actual_per_rank = config_.cli_per_rank_set ? config_.cli_per_rank : per_rank;
+    bool actual_auto_flush = config_.cli_auto_flush_set ? config_.cli_auto_flush : auto_flush_override;
 
-    base_filename_ = filename;
-    
+    config_.base_filename = actual_filename;
+
 #ifndef NDEBUG
-    auto_flush_ = true;
-    if (!per_rank) {
-        per_rank = true;
+    // Debug mode: auto-flush always on, per-rank files by default
+    config_.auto_flush = true;
+    if (!actual_per_rank) {
+        actual_per_rank = true;
     }
 #else
-    auto_flush_ = auto_flush_override;
-#ifdef SPECFEM_ENABLE_PER_RANK_STDOUT
-    if (!per_rank) {
-        per_rank = true;
-    }
-#endif
+    // Release mode: auto-flush off by default, single file by default
+    config_.auto_flush = actual_auto_flush;
 #endif
 
-    per_rank_logging_ = per_rank;
+    config_.per_rank_logging = actual_per_rank;
 
-    std::string actual_filename = filename;
+    std::string output_filename = actual_filename;
 
-    if (per_rank) {
+    if (actual_per_rank) {
         std::ostringstream rank_str;
         rank_str << std::setfill('0') << std::setw(5) << MPI::MPI::rank;
-        actual_filename += ".rank" + rank_str.str();
+        output_filename += ".rank" + rank_str.str();
     } else {
         if (MPI::MPI::rank != 0) {
-            logging_enabled_ = false;
+            config_.logging_enabled = false;
             return;
         }
     }
 
-    actual_filename += ".txt";
+    output_filename += ".txt";
 
-    log_file_.open(actual_filename, std::ios::out | std::ios::trunc);
+    config_.log_file.open(output_filename, std::ios::out | std::ios::trunc);
 
-    if (!log_file_.is_open()) {
-        throw std::runtime_error("Failed to open log file: " + actual_filename);
+    if (!config_.log_file.is_open()) {
+        throw std::runtime_error("Failed to open log file: " + output_filename);
     }
 
-    logging_enabled_ = true;
-}
-
-void Logger::unset_log_file() {
-    check_context();
-    
-    if (log_file_.is_open()) {
-        log_file_.close();
-    }
-    
-    logging_enabled_ = false;
-    per_rank_logging_ = false;
-    base_filename_.clear();
+    config_.logging_enabled = true;
 }
 
 void Logger::set_log_level(LogLevel level) {
-    min_log_level_ = level;
+    // CLI options take precedence
+    if (config_.cli_log_level_set) {
+        return;
+    }
+    config_.min_log_level = level;
+}
+
+void Logger::apply_options(const LoggerOptions& options) {
+    check_context();
+
+    // Store CLI-provided log level
+    if (options.log_level.has_value()) {
+        config_.cli_log_level = options.log_level.value();
+        config_.cli_log_level_set = true;
+        config_.min_log_level = config_.cli_log_level;
+    }
+
+    // Store CLI-provided log file settings
+    if (options.log_file.has_value()) {
+        config_.cli_log_file = options.log_file.value();
+        config_.cli_log_file_set = true;
+    }
+
+    if (options.per_rank.has_value()) {
+        config_.cli_per_rank = options.per_rank.value();
+        config_.cli_per_rank_set = true;
+    }
+
+    if (options.auto_flush.has_value()) {
+        config_.cli_auto_flush = options.auto_flush.value();
+        config_.cli_auto_flush_set = true;
+    }
+
+    // If log file was specified via CLI, apply it immediately
+    if (config_.cli_log_file_set) {
+        bool per_rank = config_.cli_per_rank_set ? config_.cli_per_rank : false;
+        bool auto_flush = config_.cli_auto_flush_set ? config_.cli_auto_flush : false;
+        set_log_file(config_.cli_log_file, per_rank, auto_flush);
+    }
 }
 
 std::string Logger::get_level_name(LogLevel level) {
@@ -150,13 +179,25 @@ std::string Logger::format_message(LogLevel level, const std::string& message, b
     prefix_oss << "[SF++]["
                << std::string(left_pad, ' ') << level_name << std::string(right_pad, ' ')
                << "]";
-    
-#if defined(NDEBUG) && !defined(SPECFEM_ENABLE_PER_RANK_STDOUT)
-    prefix_oss << ": ";
-#else
-    prefix_oss << "[>"
-               << std::setfill('0') << std::setw(5) << MPI::MPI::rank << "<]: ";
+
+    // Determine if we should show rank numbers
+    // Debug mode: show ranks by default
+    // Release mode: hide ranks by default
+    bool show_rank = false;
+#ifndef NDEBUG
+    show_rank = true;
 #endif
+    // CLI option overrides build-type default
+    if (config_.cli_per_rank_set) {
+        show_rank = config_.cli_per_rank;
+    }
+
+    if (show_rank) {
+        prefix_oss << "[>"
+                   << std::setfill('0') << std::setw(5) << MPI::MPI::rank << "<]: ";
+    } else {
+        prefix_oss << ": ";
+    }
     
     prefix = prefix_oss.str();
     
@@ -187,32 +228,44 @@ std::string Logger::format_message(LogLevel level, const std::string& message, b
 
 void Logger::log_internal(LogLevel level, const std::string& message, bool root_only) {
     check_context();
-    
-    if (level < min_log_level_) {
+
+    if (level < config_.min_log_level) {
         return;
     }
-    
+
     std::string file_output = format_message(level, message, false);
     std::string stdout_output = format_message(level, message, true);
-    
-    if (logging_enabled_) {
-        if (log_file_.is_open()) {
-            log_file_ << file_output << std::endl;
-            if (auto_flush_) {
-                log_file_.flush();
+
+    if (config_.logging_enabled) {
+        if (config_.log_file.is_open()) {
+            config_.log_file << file_output << std::endl;
+            if (config_.auto_flush) {
+                config_.log_file.flush();
             }
         }
     } else {
-#ifdef SPECFEM_ENABLE_PER_RANK_STDOUT
-        if (root_only && MPI::MPI::rank != 0) {
-            return;
-        }
-#else
-        if (MPI::MPI::rank != 0) {
-            return;
-        }
+        // Check if CLI per_rank option should override build-type behavior
+        // Debug mode: allow all ranks by default
+        // Release mode: only rank 0 by default
+        bool allow_all_ranks_stdout = false;
+#ifndef NDEBUG
+        allow_all_ranks_stdout = true;
 #endif
-        
+        // CLI option overrides build-type default
+        if (config_.cli_per_rank_set) {
+            allow_all_ranks_stdout = config_.cli_per_rank;
+        }
+
+        if (allow_all_ranks_stdout) {
+            if (root_only && MPI::MPI::rank != 0) {
+                return;
+            }
+        } else {
+            if (MPI::MPI::rank != 0) {
+                return;
+            }
+        }
+
         if (level >= LogLevel::ERROR) {
             std::cerr << stdout_output << std::endl;
         } else {

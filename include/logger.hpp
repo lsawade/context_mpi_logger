@@ -23,17 +23,19 @@
  */
 
 // By default, only root rank prints to stdout/stderr to prevent interleaved output
-// In debug mode with log files: all ranks write to their own per-rank files
-// Define SPECFEM_ENABLE_PER_RANK_STDOUT to allow all ranks to print to stdout (useful for debugging)
-#ifdef SPECFEM_ENABLE_PER_RANK_STDOUT
-#define ROOT_ONLY false
-#else
+// In Debug mode: all ranks can print to stdout and use per-rank files
+// In Release mode: only root rank prints to stdout by default
+// Use --log-per-rank runtime option to override these defaults
+#ifdef NDEBUG
 #define ROOT_ONLY true
+#else
+#define ROOT_ONLY false
 #endif
 
 namespace specfem {
 
 class Context;
+class LoggerOptions;
 
 /**
  * @enum LogLevel
@@ -70,20 +72,21 @@ enum class LogLevel {
  * - **Rank Control**: Configurable per-message or compile-time global
  * 
  * Output Format:
- * - Release without SPECFEM_ENABLE_PER_RANK_STDOUT: `[SF++][LEVEL]: message`
- * - Debug or with flag: `[SF++][LEVEL][>RANK<]: message`
- * 
+ * - Release mode (default): `[SF++][LEVEL]: message`
+ * - Debug mode or --log-per-rank=true: `[SF++][LEVEL][>RANK<]: message`
+ *
  * Behavior by Build Type:
  * - **Debug Mode**:
  *   - File logging: Always creates per-rank files for all ranks
  *   - Auto-flush: Always enabled
- *   - Stdout: Only rank 0 by default (unless SPECFEM_ENABLE_PER_RANK_STDOUT=ON)
- * 
+ *   - Stdout: All ranks print by default (can be disabled with --log-per-rank=false)
+ *   - Format: Shows rank numbers
+ *
  * - **Release Mode**:
  *   - File logging: Single file (rank 0 only) by default
- *     - If SPECFEM_ENABLE_PER_RANK_STDOUT=ON: Creates per-rank files
  *   - Auto-flush: Disabled by default (can be enabled with set_log_file)
- *   - Stdout: Only rank 0 by default (unless SPECFEM_ENABLE_PER_RANK_STDOUT=ON)
+ *   - Stdout: Only rank 0 prints by default (can be enabled for all with --log-per-rank=true)
+ *   - Format: Hides rank numbers by default
  * 
  * Thread Safety: Not thread-safe. Designed for MPI rank-based parallelism.
  * 
@@ -94,43 +97,40 @@ class Logger {
 public:
     /**
      * @brief Set a log file for output redirection
-     * 
+     *
      * When a log file is set, all subsequent log messages are written to the file
      * instead of the terminal. Colors are automatically disabled for file output.
-     * 
-     * In Debug mode: Always creates per-rank files (ignores per_rank parameter)
-     * In Release mode: 
-     *   - By default: Single file written by rank 0 only
-     *   - With SPECFEM_ENABLE_PER_RANK_STDOUT=ON: Creates per-rank files
-     * 
+     * The file will be automatically closed when the Logger is finalized (Context destructor).
+     *
+     * IMPORTANT: Once a log file is set, it cannot be changed. Subsequent calls to
+     * set_log_file() will emit a warning and be ignored. The logger will remain in
+     * file mode until Logger::finalize() is called (via Context destructor).
+     *
+     * In Debug mode: Always creates per-rank files (ignores per_rank parameter unless overridden by CLI)
+     * In Release mode: Single file written by rank 0 only (unless overridden by CLI or per_rank=true)
+     *
      * @param filename Base filename for the log file (extension .txt added automatically)
      *                 Per-rank files: filename.rank00000.txt, filename.rank00001.txt, etc.
      *                 Single file: filename.txt
+     *                 Cannot be empty - will exit with error code 1
      * @param per_rank If true, creates separate files per rank (overridden in Debug mode)
      * @param auto_flush_override If true, forces auto-flush in Release builds
      *                           (Debug builds always auto-flush)
-     * 
-     * @note Pass empty string to disable file logging
+     *
      * @throws std::runtime_error if file cannot be opened
+     * @note Exits with error code 1 if called with empty filename
+     * @note Emits warning and returns early if log file already set (no-op)
      */
     static void set_log_file(const std::string& filename, bool per_rank = false, bool auto_flush_override = false);
 
     /**
-     * @brief Disable file logging and return to terminal output
-     * 
-     * Closes any open log files and switches output back to stdout/stderr with colors.
-     * This allows dynamic switching between file and terminal output during execution.
-     */
-    static void unset_log_file();
-
-    /**
      * @brief Set the minimum log level for filtering
-     * 
+     *
      * Only messages at or above this level will be logged. Messages below this
      * level are silently discarded. Default is LogLevel::INFO.
-     * 
+     *
      * @param level Minimum log level to display
-     * 
+     *
      * Example:
      * @code
      * Logger::set_log_level(LogLevel::WARNING);
@@ -142,14 +142,37 @@ public:
     static void set_log_level(LogLevel level);
 
     /**
+     * @brief Apply command-line options to override Logger settings
+     *
+     * This method applies logger configuration from command-line arguments.
+     * Command-line options take PRIORITY over programmatic settings (e.g., from
+     * config files or direct set_log_file() calls).
+     *
+     * This should be called BEFORE any other Logger configuration methods to
+     * ensure command-line options take precedence. However, only the options
+     * actually provided on the command line will override defaults.
+     *
+     * @param options Parsed command-line options from LoggerOptions::parse()
+     *
+     * Example:
+     * @code
+     * specfem::Context context(argc, argv);
+     * auto options = specfem::LoggerOptions::parse(argc, argv);
+     * specfem::Logger::apply_options(options);  // CLI options override everything
+     * // Now any set_log_file() calls will be ignored if --log-file was provided
+     * @endcode
+     */
+    static void apply_options(const LoggerOptions& options);
+
+    /**
      * @brief Log a trace-level message
      * 
      * Trace messages are for detailed debugging information, typically used for
      * following program flow or variable values. Filtered out by default.
      * 
      * @param message Message to log
-     * @param root_only If true and SPECFEM_ENABLE_PER_RANK_STDOUT=OFF, only rank 0 logs
-     *                  If SPECFEM_ENABLE_PER_RANK_STDOUT=ON, parameter is respected
+     * @param root_only In Release mode (default): if true, only rank 0 logs
+     *                  In Debug mode or --log-per-rank=true: parameter is respected
      *                  (Ignored for file output - follows file strategy)
      */
     static void trace(const std::string& message, bool root_only = ROOT_ONLY);
@@ -161,7 +184,7 @@ public:
      * Filtered out by default (minimum level is INFO).
      * 
      * @param message Message to log
-     * @param root_only If true and SPECFEM_ENABLE_PER_RANK_STDOUT=OFF, only rank 0 logs
+     * @param root_only In Release mode (default): if true, only rank 0 logs. In Debug or --log-per-rank=true: parameter respected
      */
     static void debug(const std::string& message, bool root_only = ROOT_ONLY);
 
@@ -172,7 +195,7 @@ public:
      * minimum log level.
      * 
      * @param message Message to log
-     * @param root_only If true and SPECFEM_ENABLE_PER_RANK_STDOUT=OFF, only rank 0 logs
+     * @param root_only In Release mode (default): if true, only rank 0 logs. In Debug or --log-per-rank=true: parameter respected
      */
     static void info(const std::string& message, bool root_only = ROOT_ONLY);
 
@@ -183,7 +206,7 @@ public:
      * but may lead to unexpected behavior.
      * 
      * @param message Message to log
-     * @param root_only If true and SPECFEM_ENABLE_PER_RANK_STDOUT=OFF, only rank 0 logs
+     * @param root_only In Release mode (default): if true, only rank 0 logs. In Debug or --log-per-rank=true: parameter respected
      */
     static void warning(const std::string& message, bool root_only = ROOT_ONLY);
 
@@ -194,7 +217,7 @@ public:
      * Errors are written to stderr when outputting to terminal.
      * 
      * @param message Message to log
-     * @param root_only If true and SPECFEM_ENABLE_PER_RANK_STDOUT=OFF, only rank 0 logs
+     * @param root_only In Release mode (default): if true, only rank 0 logs. In Debug or --log-per-rank=true: parameter respected
      */
     static void error(const std::string& message, bool root_only = ROOT_ONLY);
 
@@ -205,7 +228,7 @@ public:
      * Written to stderr when outputting to terminal.
      * 
      * @param message Message to log
-     * @param root_only If true and SPECFEM_ENABLE_PER_RANK_STDOUT=OFF, only rank 0 logs
+     * @param root_only In Release mode (default): if true, only rank 0 logs. In Debug or --log-per-rank=true: parameter respected
      */
     static void critical(const std::string& message, bool root_only = ROOT_ONLY);
 
@@ -217,7 +240,7 @@ public:
      * 
      * @tparam T Type that can be streamed to std::ostream
      * @param message Value to log
-     * @param root_only If true and SPECFEM_ENABLE_PER_RANK_STDOUT=OFF, only rank 0 logs
+     * @param root_only In Release mode (default): if true, only rank 0 logs. In Debug or --log-per-rank=true: parameter respected
      */
     template <typename T>
     static void log(const T& message, bool root_only = ROOT_ONLY) {
@@ -230,22 +253,33 @@ private:
     Logger(const Logger&) = delete;
     Logger& operator=(const Logger&) = delete;
 
-    static Context* context_ptr_;        ///< Non-owning pointer to Context
-    static std::ofstream log_file_;      ///< Output file stream for file logging
-    static std::string base_filename_;   ///< Base filename for log files
-    static bool logging_enabled_;        ///< True when file logging is active
-    static bool per_rank_logging_;       ///< True when using per-rank files
-    static bool auto_flush_;             ///< True to flush after each message
-    static LogLevel min_log_level_;      ///< Minimum level to log (default: INFO)
+    /**
+     * @struct LogConfig
+     * @brief Encapsulates all logger configuration state
+     */
+    struct LogConfig {
+        std::ofstream log_file;          ///< Output file stream for file logging
+        std::string base_filename;       ///< Base filename for log files
+        bool logging_enabled = false;    ///< True when file logging is active
+        bool per_rank_logging = false;   ///< True when using per-rank files
+        bool auto_flush = false;         ///< True to flush after each message
+        LogLevel min_log_level = LogLevel::INFO;  ///< Minimum level to log (default: INFO)
 
-    // ANSI color codes for terminal output
-    static const char* COLOR_RESET;      ///< Reset to default
-    static const char* COLOR_TRACE;      ///< Bright Black (Gray)
-    static const char* COLOR_DEBUG;      ///< Bright Cyan
-    static const char* COLOR_INFO;       ///< Default terminal color
-    static const char* COLOR_WARNING;    ///< Bright Yellow
-    static const char* COLOR_ERROR;      ///< Bright Red
-    static const char* COLOR_CRITICAL;   ///< Bright Magenta
+        // CLI override flags - these track if values were set via command line
+        bool cli_log_file_set = false;       ///< True if --log-file was provided
+        bool cli_per_rank_set = false;       ///< True if --log-per-rank was provided
+        bool cli_auto_flush_set = false;     ///< True if --log-auto-flush was provided
+        bool cli_log_level_set = false;      ///< True if --log-level was provided
+
+        // CLI override values - stored when CLI options are applied
+        std::string cli_log_file;            ///< CLI-specified log file
+        bool cli_per_rank = false;           ///< CLI-specified per-rank setting
+        bool cli_auto_flush = false;         ///< CLI-specified auto-flush setting
+        LogLevel cli_log_level = LogLevel::INFO;  ///< CLI-specified log level
+    };
+
+    static Context* context_ptr_;        ///< Non-owning pointer to Context
+    static LogConfig config_;            ///< Logger configuration state
 
     /**
      * @brief Initialize Logger with Context (called by Context constructor)
