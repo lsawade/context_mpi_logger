@@ -36,6 +36,7 @@ namespace specfem {
 
 class Context;
 class LoggerOptions;
+class LogStream;
 
 /**
  * @enum LogLevel
@@ -54,6 +55,79 @@ enum class LogLevel {
     WARNING,    ///< Warning messages for potential issues
     ERROR,      ///< Error messages for failures
     CRITICAL    ///< Critical errors requiring immediate attention
+};
+
+/**
+ * @class LogStream
+ * @brief Stream-style logging proxy for convenient message construction
+ * 
+ * LogStream enables stream-style logging syntax like:
+ * @code
+ * Logger::info << "Value: " << 42 << " " << 3.14 << std::endl;
+ * @endcode
+ * 
+ * The stream accumulates content and flushes to the logger when:
+ * - std::endl or std::flush is used
+ * - The stream object is destroyed
+ * 
+ * @note LogStream instances are managed by the Logger class
+ * @note Not copyable, only movable
+ */
+class LogStream {
+public:
+    /**
+     * @brief Construct a log stream for a specific log level
+     * @param level The log level for messages from this stream
+     * @param root_only Whether to only log from the root rank
+     */
+    LogStream(LogLevel level, bool root_only);
+    
+    /**
+     * @brief Destructor flushes any remaining content
+     */
+    ~LogStream();
+    
+    // Non-copyable
+    LogStream(const LogStream&) = delete;
+    LogStream& operator=(const LogStream&) = delete;
+    
+    // Movable
+    LogStream(LogStream&& other) noexcept;
+    LogStream& operator=(LogStream&& other) noexcept;
+    
+    /**
+     * @brief Stream insertion operator for any type
+     * @tparam T Type that can be streamed to std::ostream
+     * @param value Value to append to the stream
+     * @return Reference to this stream for chaining
+     */
+    template <typename T>
+    LogStream& operator<<(const T& value) {
+        if (active_) {
+            buffer_ << value;
+        }
+        return *this;
+    }
+    
+    /**
+     * @brief Stream manipulator support (e.g., std::endl, std::flush)
+     * @param manip Stream manipulator function
+     * @return Reference to this stream for chaining
+     */
+    LogStream& operator<<(std::ostream& (*manip)(std::ostream&));
+    
+private:
+    LogLevel level_;                ///< Log level for this stream
+    bool root_only_;                ///< Whether to only log from root rank
+    std::ostringstream buffer_;     ///< Accumulates streamed content
+    bool active_;                   ///< Whether this stream is active
+    
+    /**
+     * @brief Flush accumulated content to the logger
+     */
+    void flush();
+    
+    friend class Logger;
 };
 
 /**
@@ -176,6 +250,18 @@ public:
      *                  (Ignored for file output - follows file strategy)
      */
     static void trace(const std::string& message, bool root_only = ROOT_ONLY);
+    
+    /**
+     * @brief Get a stream for trace-level logging
+     * @return LogStream object for stream-style logging (default: root only in Release, all ranks in Debug)
+     * 
+     * Example:
+     * @code
+     * Logger::trace_stream() << "Value: " << x << std::endl;
+     * Logger::trace_stream(false) << "From all ranks" << std::endl;
+     * @endcode
+     */
+    static LogStream trace_stream(bool root_only = ROOT_ONLY);
 
     /**
      * @brief Log a debug-level message
@@ -187,6 +273,12 @@ public:
      * @param root_only In Release mode (default): if true, only rank 0 logs. In Debug or --log-per-rank=true: parameter respected
      */
     static void debug(const std::string& message, bool root_only = ROOT_ONLY);
+    
+    /**
+     * @brief Get a stream for debug-level logging
+     * @return LogStream object for stream-style logging
+     */
+    static LogStream debug_stream(bool root_only = ROOT_ONLY);
 
     /**
      * @brief Log an info-level message
@@ -198,6 +290,18 @@ public:
      * @param root_only In Release mode (default): if true, only rank 0 logs. In Debug or --log-per-rank=true: parameter respected
      */
     static void info(const std::string& message, bool root_only = ROOT_ONLY);
+    
+    /**
+     * @brief Get a stream for info-level logging
+     * @return LogStream object for stream-style logging
+     * 
+     * Example:
+     * @code
+     * Logger::info_stream() << "Processing item " << i << " of " << total << std::endl;
+     * Logger::info_stream(false) << "From all ranks" << std::endl;
+     * @endcode
+     */
+    static LogStream info_stream(bool root_only = ROOT_ONLY);
 
     /**
      * @brief Log a warning-level message
@@ -209,6 +313,12 @@ public:
      * @param root_only In Release mode (default): if true, only rank 0 logs. In Debug or --log-per-rank=true: parameter respected
      */
     static void warning(const std::string& message, bool root_only = ROOT_ONLY);
+    
+    /**
+     * @brief Get a stream for warning-level logging
+     * @return LogStream object for stream-style logging
+     */
+    static LogStream warning_stream(bool root_only = ROOT_ONLY);
 
     /**
      * @brief Log an error-level message
@@ -220,6 +330,12 @@ public:
      * @param root_only In Release mode (default): if true, only rank 0 logs. In Debug or --log-per-rank=true: parameter respected
      */
     static void error(const std::string& message, bool root_only = ROOT_ONLY);
+    
+    /**
+     * @brief Get a stream for error-level logging
+     * @return LogStream object for stream-style logging
+     */
+    static LogStream error_stream(bool root_only = ROOT_ONLY);
 
     /**
      * @brief Log a critical-level message
@@ -231,6 +347,12 @@ public:
      * @param root_only In Release mode (default): if true, only rank 0 logs. In Debug or --log-per-rank=true: parameter respected
      */
     static void critical(const std::string& message, bool root_only = ROOT_ONLY);
+    
+    /**
+     * @brief Get a stream for critical-level logging
+     * @return LogStream object for stream-style logging
+     */
+    static LogStream critical_stream(bool root_only = ROOT_ONLY);
 
     /**
      * @brief Generic log function with automatic type conversion
@@ -356,6 +478,7 @@ private:
     }
 
     friend class Context;
+    friend class LogStream;
 };
 
 } // namespace specfem

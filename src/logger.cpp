@@ -298,4 +298,88 @@ void Logger::critical(const std::string& message, bool root_only) {
     log_internal(LogLevel::CRITICAL, message, root_only);
 }
 
+// Stream-based logging methods
+LogStream Logger::trace_stream(bool root_only) {
+    return LogStream(LogLevel::TRACE, root_only);
+}
+
+LogStream Logger::debug_stream(bool root_only) {
+    return LogStream(LogLevel::DEBUG, root_only);
+}
+
+LogStream Logger::info_stream(bool root_only) {
+    return LogStream(LogLevel::INFO, root_only);
+}
+
+LogStream Logger::warning_stream(bool root_only) {
+    return LogStream(LogLevel::WARNING, root_only);
+}
+
+LogStream Logger::error_stream(bool root_only) {
+    return LogStream(LogLevel::ERROR, root_only);
+}
+
+LogStream Logger::critical_stream(bool root_only) {
+    return LogStream(LogLevel::CRITICAL, root_only);
+}
+
+// LogStream implementation
+LogStream::LogStream(LogLevel level, bool root_only)
+    : level_(level), root_only_(root_only), active_(true) {
+}
+
+LogStream::~LogStream() {
+    if (active_) {
+        flush();
+    }
+}
+
+LogStream::LogStream(LogStream&& other) noexcept
+    : level_(other.level_),
+      root_only_(other.root_only_),
+      buffer_(std::move(other.buffer_)),
+      active_(other.active_) {
+    other.active_ = false;
+}
+
+LogStream& LogStream::operator=(LogStream&& other) noexcept {
+    if (this != &other) {
+        if (active_) {
+            flush();
+        }
+        level_ = other.level_;
+        root_only_ = other.root_only_;
+        buffer_ = std::move(other.buffer_);
+        active_ = other.active_;
+        other.active_ = false;
+    }
+    return *this;
+}
+
+LogStream& LogStream::operator<<(std::ostream& (*manip)(std::ostream&)) {
+    if (active_) {
+        // Check if it's std::endl or std::flush
+        if (manip == static_cast<std::ostream& (*)(std::ostream&)>(std::endl) ||
+            manip == static_cast<std::ostream& (*)(std::ostream&)>(std::flush)) {
+            flush();
+        } else {
+            // Apply the manipulator to the buffer
+            buffer_ << manip;
+        }
+    }
+    return *this;
+}
+
+void LogStream::flush() {
+    if (!active_ || buffer_.str().empty()) {
+        return;
+    }
+    
+    std::string message = buffer_.str();
+    buffer_.str("");
+    buffer_.clear();
+    
+    Logger::log_internal(level_, message, root_only_);
+}
+
 } // namespace specfem

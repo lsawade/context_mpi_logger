@@ -4,6 +4,21 @@
 #include "mpi_wrapper.hpp"
 #include <iostream>
 
+// Example custom class with stream operator
+class MyCustomObject {
+public:
+    MyCustomObject(int id, const std::string& name) : id_(id), name_(name) {}
+    
+    friend std::ostream& operator<<(std::ostream& os, const MyCustomObject& obj) {
+        os << "MyCustomObject{id=" << obj.id_ << ", name=\"" << obj.name_ << "\"}";
+        return os;
+    }
+    
+private:
+    int id_;
+    std::string name_;
+};
+
 int main(int argc, char *argv[]) {
     {
         specfem::Context context(argc, argv);
@@ -32,6 +47,35 @@ int main(int argc, char *argv[]) {
         specfem::Logger::info("This is an info message");
         specfem::Logger::warning("This is a warning message");
         specfem::Logger::error("This is an error message");
+        
+        // Test stream-based logging
+        specfem::Logger::info_stream() << "=== Testing stream-based logging ===" << std::endl;
+        specfem::Logger::info_stream() << "Simple stream message" << std::endl;
+        
+        int value = 42;
+        double pi = 3.14159;
+        std::string name = "test";
+        
+        specfem::Logger::info_stream() << "Integer: " << value << ", Double: " << pi << ", String: " << name << std::endl;
+        specfem::Logger::warning_stream() << "Warning with value: " << value << std::endl;
+        specfem::Logger::error_stream() << "Error with pi: " << pi << std::endl;
+        
+        // Test all ranks streaming
+        specfem::Logger::info_stream(false) << "Stream from rank " << specfem::MPI::MPI::rank << std::endl;
+        
+        // Test different log levels with streams
+        specfem::Logger::trace_stream() << "Trace stream message" << std::endl;
+        specfem::Logger::debug_stream() << "Debug stream message" << std::endl;
+        specfem::Logger::critical_stream() << "Critical stream message!" << std::endl;
+        
+        // Test with custom objects
+        MyCustomObject obj(123, "TestObject");
+        specfem::Logger::info_stream() << "Custom object: " << obj << std::endl;
+        
+        // Test multiple objects in one stream
+        MyCustomObject obj1(1, "First");
+        MyCustomObject obj2(2, "Second");
+        specfem::Logger::info_stream() << "Two objects: " << obj1 << " and " << obj2 << std::endl;
 
         // Now switch to file output (if not already set via CLI)
         // Note: set_log_file will use CLI values if --log-file, --log-per-rank,
@@ -46,6 +90,10 @@ int main(int argc, char *argv[]) {
         specfem::Logger::info("This goes to file (no colors)");
         specfem::Logger::warning("Warning in file");
         specfem::Logger::error("Error in file");
+        
+        // Test stream-based logging to file
+        specfem::Logger::info_stream() << "Stream-based message to file: " << value << std::endl;
+        specfem::Logger::warning_stream() << "Stream warning to file: " << pi << std::endl;
         
         // Test multi-line message in file
         specfem::Logger::info("Multi-line message:\nLine 1\n  Line 2\n - Line 3");
